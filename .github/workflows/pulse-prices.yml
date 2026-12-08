@@ -26,8 +26,8 @@ jobs:
 
       - name: Prepare pulse prices
         env:
-          GH_TOKEN: ${{ github.token }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
+          TELEGRAM_BOT_TOKEN: ${{ github.event_name == 'schedule' && secrets.TELEGRAM_BOT_TOKEN || '' }}
         run: |
           cat > "$RUNNER_TEMP/pulse-prices.py" <<'PY'
           import base64
@@ -35,6 +35,7 @@ jobs:
           import json
           import os
           import re
+          from concurrent.futures import ThreadPoolExecutor
           from datetime import date, datetime, timedelta
           from decimal import Decimal
           from urllib.error import HTTPError
@@ -169,7 +170,7 @@ jobs:
               amount = Decimal(price[1].replace(" ", "").replace(",", "."))
               if price[2].casefold() == "кг":
                   amount *= 1000
-              if amount <= 0 or amount != amount.to_integral_value():
+              if not 4000 <= amount <= 300000 or amount != amount.to_integral_value():
                   return None
 
               conditions = []
@@ -204,41 +205,242 @@ jobs:
               }
 
 
+          PRAKTIKA = "https://www.agropraktika.com"
+          ZOL = "https://saratov.zol.ru"
+          REGION = "Саратовская область"
+          PAGES = (
+              ("zol", ZOL + "/"),
+              ("zol", "https://nut.zol.ru/"),
+              ("zol", "https://chechevitsa.zol.ru/"),
+              ("praktika", PRAKTIKA + "/obyavleniya/selkhozkultury/nut/"),
+              ("praktika", PRAKTIKA + "/obyavleniya/selkhozkultury/chechevitsa/"),
+              ("agroru", SOURCES[0]),
+              ("agroru", BASE + "/doska/nut/"),
+              ("agroru", BASE + "/doska/chechevica/"),
+          )
+          ZOL_PATH = re.compile(r"/(Prodazha|Pokupka)/[\w.-]+_(?:Prodam|Kuplu)_(nut|chechevitsa)_(\d+)\.html", re.I)
+          PRAKTIKA_PATH = re.compile(r"/obyavleniya/selkhozkultury/(nut|chechevitsa)/(\d+)/")
+          QUOTE = re.compile(r"(\d+(?:[ '\u2019]\d{3})*(?:[,.]\d{1,3})?)\s*(?:₽|руб(?:л(?:ей|я|ь))?\.?)\s*(?:/|за\s+)(кг|т(?:онну)?)(?:\.|\b)", re.I)
+          SEED_OR_OTHER = re.compile(r"\b(?:семена|семенн[а-яё]+|посевн[а-яё]+|отход[а-яё]*|половинк[а-яё]*|дробл[а-яё]*|мука|консерв[а-яё]*)\b", re.I)
+
+
+          def fetch_html(url):
+              request = Request(url, headers={"User-Agent": "WorldgrainPriceDigest/1.0"})
+              try:
+                  with urlopen(request, timeout=12) as response:
+                      dest, source = urlsplit(response.geturl()), urlsplit(url)
+                      if dest.scheme != "https" or dest.hostname != source.hostname:
+                          print(f"Пропуск перенаправления: {url}")
+                          return None
+                      html = response.read(4_000_001)
+              except HTTPError as error:
+                  print(f"Источник недоступен: HTTP {error.code} — {url}")
+                  return None
+              except (OSError, ValueError) as error:
+                  print(f"Источник недоступен: {type(error).__name__} — {url}")
+                  return None
+              if len(html) > 4_000_000:
+                  print(f"Превышен лимит ответа: {url}")
+                  return None
+              return BeautifulSoup(html, "html.parser")
+
+
+          def fresh_date(value):
+              match = re.match(r"^(\d{2}\.\d{2}\.\d{4})(?:\s|$)", clean(value))
+              if not match:
+                  return None
+              try:
+                  posted = datetime.strptime(match[1], "%d.%m.%Y").date()
+              except ValueError:
+                  return None
+              return posted if CUTOFF <= posted <= TODAY else None
+
+
+          def price_per_tonne(value, unit):
+              amount = Decimal(value.replace(" ", "").replace("'", "").replace("’", "").replace(",", "."))
+              if unit.casefold() == "кг":
+                  amount *= 1000
+              # Reject obvious unit errors, placeholders and retail prices; never infer kg from magnitude.
+              if amount != amount.to_integral_value() or not 4000 <= amount <= 300000:
+                  return None
+              return int(amount)
+
+
+          def labelled_crop(slug, title):
+              name = "Нут" if slug == "nut" else "Чечевица"
+              plain = title.casefold()
+              chickpea = bool(re.search(r"\bнут(?:а|ом)?\b", plain))
+              lentil = bool(re.search(r"\bчечевиц[ауыей]\b", plain))
+              if SEED_OR_OTHER.search(plain) or (chickpea, lentil) != (slug == "nut", slug != "nut"):
+                  return None
+              if slug == "nut":
+                  sizes = set(re.findall(r"(?<!\d)\d{1,2}\+(?!\d)", title))
+                  label = name + (" " + next(iter(sizes)) if len(sizes) == 1 else "")
+              else:
+                  colors = [pretty for pattern, pretty in (
+                      (r"\bкрасн[а-яё]+\b", "красная"),
+                      (r"\bзел[её]н[а-яё]+\b", "зелёная"),
+                      (r"\bч[её]рн[а-яё]+\b", "чёрная"),
+                  ) if re.search(pattern, plain)]
+                  label = name + (" " + colors[0] if len(colors) == 1 else "")
+              return name, label
+
+
+          def make_offer(site, item_id, url, slug, title, place, side, posted, price, details):
+              crop = labelled_crop(slug, title)
+              if not crop or not posted or not price:
+                  return None
+              conditions = []
+              plain = clean(details).casefold()
+              if "самовывоз" in plain:
+                  conditions.append("самовывоз")
+              without = bool(re.search(r"\bбез\s*ндс\b", plain))
+              with_vat = bool(re.search(r"\bс\s*ндс\b", plain))
+              if without != with_vat:
+                  conditions.append("без НДС" if without else "с НДС")
+              return {
+                  "id": hashlib.sha256(f"{site}:{item_id}".encode()).hexdigest(),
+                  "url": url, "side": side, "culture": crop[0], "crop": crop[1],
+                  "city": place, "price": price, "date": posted, "conditions": conditions,
+              }
+
+
+          def zol_candidates(soup):
+              candidates = {}
+              rows = soup.select("#table_offers tr.offer_row")
+              for row in rows:
+                  cells = row.find_all("td", recursive=False)
+                  if len(cells) != 6:
+                      continue
+                  if clean(cells[4].get_text(" ", strip=True)) != "Саратовская":
+                      continue
+                  link = cells[1].select_one("a[href]")
+                  if not link or not re.fullmatch(r"[\d \xa0]+", clean(cells[2].get_text(" ", strip=True))):
+                      continue
+                  parsed = urlsplit(urljoin(ZOL, link["href"]))
+                  match = ZOL_PATH.fullmatch(parsed.path)
+                  if parsed.hostname != "saratov.zol.ru" or not match:
+                      continue
+                  candidates[match[3]] = (ZOL + parsed.path, match[2].lower(), match[3])
+                  if len(candidates) >= 10:
+                      break
+              return bool(rows), list(candidates.values())
+
+
+          def parse_zol(candidate, soup):
+              url, slug, item_id = candidate
+              fields = {}
+              for row in soup.select("table.table-borderless tr"):
+                  key = row.select_one('td[scope="row"]')
+                  if key is None:
+                      continue
+                  label = clean(key.get_text(" ", strip=True)).rstrip(":")
+                  if label not in {"Регионы", "Размещено", "Категория", "Стоимость"}:
+                      continue
+                  value = key.find_next_sibling("td")
+                  if value is not None:
+                      fields[label] = clean(value.get_text(" ", strip=True))
+              if fields.get("Регионы") != REGION:
+                  return None
+              purchase = urlsplit(url).path.startswith("/Pokupka/")
+              direction = "спрос" if purchase else "предложение"
+              quote = text_of(soup, ".news-body .one-price span")
+              price = QUOTE.fullmatch(quote)
+              field_price = fields.get("Стоимость", "")
+              if not price or not re.fullmatch(re.escape(quote) + r"\s*,\s*" + direction, field_price, re.I):
+                  return None
+              title = text_of(soup, ".news-body h1")
+              desc = soup.select_one('meta[name="description"]')
+              detail = desc.get("content", "") if desc else ""
+              return make_offer(
+                  "zol", item_id, url, slug, title, REGION, "Закупка" if purchase else "Продажа",
+                  fresh_date(fields.get("Размещено", "")), price_per_tonne(*price.groups()), title + " " + detail,
+              )
+
+
+          def praktika_candidates(soup):
+              candidates = {}
+              rows = soup.select(".category-layout__grid-card .card[data-id]")
+              for row in rows:
+                  date_value = fresh_date(text_of(row, ".card__date"))
+                  if text_of(row, ".card__top-footer .card__text") != REGION or not date_value:
+                      continue
+                  side = {"Продажа": "Продажа", "Покупка": "Закупка"}.get(text_of(row, ".card__type"))
+                  link = row.select_one("a.card__wrap[href]")
+                  if not link or not side or "₽" not in text_of(row, ".card__price"):
+                      continue
+                  parsed = urlsplit(urljoin(PRAKTIKA, link["href"]))
+                  match = PRAKTIKA_PATH.fullmatch(parsed.path)
+                  if parsed.hostname != "www.agropraktika.com" or not match:
+                      continue
+                  if not labelled_crop(match[1], text_of(row, ".card__title")):
+                      continue
+                  candidates[match[2]] = (
+                      PRAKTIKA + parsed.path, match[1], match[2], date_value, side,
+                      text_of(row, ".card__title"), text_of(row, ".card__price"),
+                  )
+                  if len(candidates) >= 5:
+                      break
+              return bool(rows), list(candidates.values())
+
+
+          def parse_praktika(candidate, soup):
+              url, slug, item_id, posted, side, title, listing_price = candidate
+              label = text_of(soup, ".aside-item__section--price .aside-item__price-title")
+              actual_price = text_of(soup, ".aside-item__section--price .aside-item__price-item")
+              unit = {"Цена за тонну": "т", "Цена за килограмм": "кг", "Цена за кг": "кг"}.get(label)
+              amount = re.fullmatch(r"(\d+(?: \d{3})*(?:[,.]\d{1,3})?)\s*₽", actual_price)
+              if not unit or not amount or listing_price != actual_price:
+                  return None
+              return make_offer(
+                  "praktika", item_id, url, slug, title, REGION, side,
+                  posted, price_per_tonne(amount[1], unit), title,
+              )
+
+
+          def read_page(entry):
+              site, url = entry
+              soup = fetch_html(url)
+              if soup is None:
+                  return False, [], []
+              if site == "zol":
+                  ok, candidates = zol_candidates(soup)
+              elif site == "praktika":
+                  ok, candidates = praktika_candidates(soup)
+              else:
+                  rows = soup.select(CARD_LINK)
+                  offers = [item for row in rows if (item := parse_offer(row))]
+                  print(f"{url} — карточек: {len(rows)}, прошли фильтр: {len(offers)}")
+                  return bool(rows), offers, []
+              print(f"{url} — список {'прочитан' if ok else 'не распознан'}, к проверке: {len(candidates)}")
+              return ok, [], [(site, info) for info in candidates]
+
+
+          def read_detail(entry):
+              site, candidate = entry
+              soup = fetch_html(candidate[0])
+              if soup is None:
+                  return None
+              offer = (parse_zol if site == "zol" else parse_praktika)(candidate, soup)
+              if not offer:
+                  print(f"Пропуск: не подтверждены дата, регион, цена или единица — {candidate[0]}")
+              return offer
+
+
           def read_offers():
+              with ThreadPoolExecutor(max_workers=4) as pool:
+                  results = list(pool.map(read_page, PAGES))
+                  details = {entry[1][0]: entry for _, _, batch in results for entry in batch}
+                  detail_offers = list(pool.map(read_detail, details.values()))
+              if not any(ok for ok, _, _ in results):
+                  raise SystemExit("Ни один источник не вернул распознаваемый список. Публикации нет.")
               offers = {}
-              pages_read = 0
-              for source in SOURCES:
-                  request = Request(source, headers={"User-Agent": "Mozilla/5.0"})
-                  try:
-                      with urlopen(request, timeout=25) as response:
-                          html = response.read(4_000_001)
-                  except OSError as error:
-                      print(f"Страница недоступна: {source} ({type(error).__name__})")
+              for offer in [*(o for _, batch, _ in results for o in batch), *detail_offers]:
+                  if not offer:
                       continue
-
-                  if len(html) > 4_000_000:
-                      print(f"Страница превысила лимит размера: {source}")
-                      continue
-                  links = BeautifulSoup(html, "html.parser").select(CARD_LINK)
-                  if not links:
-                      print(f"Карточки не найдены: {source}")
-                      continue
-
-                  pages_read += 1
-                  matched = 0
-                  for link in links:
-                      offer = parse_offer(link)
-                      if offer is None:
-                          continue
-                      matched += 1
-                      previous = offers.get(offer["id"])
-                      if previous is None or offer["date"] > previous["date"]:
-                          offers[offer["id"]] = offer
-
-                  print(f"{source} — карточек: {len(links)}, прошли фильтр: {matched}")
-
-              if not pages_read:
-                  raise SystemExit("Не удалось прочитать карточки ни с одной страницы.")
+                  previous = offers.get(offer["id"])
+                  if previous is None or offer["date"] > previous["date"]:
+                      offers[offer["id"]] = offer
               return offers
 
 
@@ -263,18 +465,18 @@ jobs:
                   return
 
               offers = read_offers()
-              branch = os.environ["GITHUB_REF_NAME"]
-              state_url = (
-                  f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}'
-                  "/contents/.worldgrain-pulse-prices.json"
-              )
-              headers = {
-                  "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                  "Accept": "application/vnd.github+json",
-              }
+              branch = os.environ.get("GITHUB_REF_NAME", "main")
               state = {}
               sha = None
               if not preview:
+                  state_url = (
+                      f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}'
+                      "/contents/.worldgrain-pulse-prices.json"
+                  )
+                  headers = {
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                      "Accept": "application/vnd.github+json",
+                  }
                   try:
                       stored = request_json(
                           state_url + "?" + urlencode({"ref": branch}), headers=headers
@@ -376,7 +578,8 @@ jobs:
               print(f'Опубликован пост №{result["result"]["message_id"]}')
 
 
-          main()
+          if __name__ == "__main__":
+              main()
           PY
 
           "$RUNNER_TEMP/worldgrain-pulses/bin/python" "$RUNNER_TEMP/pulse-prices.py"
