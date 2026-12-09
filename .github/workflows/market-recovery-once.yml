@@ -1,0 +1,54 @@
+name: Restore market publications once
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/market-recovery-once.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  publish_wheat:
+    if: github.event.head_commit.message == 'Restore verified buyer prices and launch recovery 2026-12-09' && github.run_attempt == 1
+    concurrency:
+      group: worldgrain-market-cards
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install image tools
+        run: |
+          python -m pip install Pillow==11.3.0 lxml==5.4.0
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-dejavu-core
+      - name: Publish the verified wheat card if not sent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          AUTHORIZED_RECOVERY: '2026-12-09'
+        run: python market_cards.py
+  start_weekly_history:
+    needs: publish_wheat
+    if: always() && github.event.head_commit.message == 'Restore verified buyer prices and launch recovery 2026-12-09' && github.run_attempt == 1
+    concurrency:
+      group: worldgrain-weekly-market
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0 lxml==5.4.0
+      - name: Collect buyer prices without publishing a weekly comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTHORIZED_RECOVERY: '2026-12-09'
+        run: python weekly_market.py
