@@ -6,10 +6,13 @@ import json
 import os
 import re
 from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
 from PIL import Image, ImageDraw
 import market_cards as common
 
@@ -68,29 +71,190 @@ def normalize(payload, expected, today):
     return observations
 
 
+
+AGENT_ORIGIN = 'https://zernoagent.ru'
+AGENT_CROPS = {
+    'Пшеница': 'pshenica',
+    'Подсолнечник': 'podsolnechnik',
+    'Чечевица': 'chechevica',
+    'Кукуруза': 'kukuruza',
+    'Лён': 'len',
+}
+SILK_SERIES = 'silk-cpt-auto'
+AGENT_SERIES = 'buyer-intake-net'
+
+
+class BuyerPriceTable(HTMLParser):
+    """Read only the public price-table cells; ignore phone links and verification timestamps."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows = []
+        self.row = None
+        self.cell = None
+        self.skip = []
+        self.company = None
+        self.terminal = []
+        self.in_terminal = False
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        classes = set(attrs.get('class', '').split())
+        if self.skip:
+            if tag not in ('br', 'img', 'input', 'meta', 'link', 'hr'):
+                self.skip.append(tag)
+            return
+        if tag in ('script', 'style') or classes & {'tel', 'prov'}:
+            self.skip.append(tag)
+            return
+        if tag == 'tr':
+            self.row = []
+            self.cell = None
+            self.company = None
+            self.terminal = []
+            self.in_terminal = False
+        elif tag == 'td' and self.row is not None:
+            self.cell = [attrs.get('class', ''), []]
+        elif tag == 'a' and self.cell and self.cell[0] == 'f':
+            href = attrs.get('href', '')
+            if re.fullmatch(r'/pokupateli/[\w-]+/?', href):
+                self.company = href.rstrip('/')
+        elif tag == 'span' and self.cell and self.cell[0] == 'f' and 'd' in classes:
+            self.in_terminal = True
+
+    def handle_endtag(self, tag):
+        if self.skip:
+            if self.skip[-1] == tag:
+                self.skip.pop()
+            return
+        if tag == 'td' and self.cell is not None:
+            self.row.append((self.cell[0], common.clean(' '.join(self.cell[1]))))
+            self.cell = None
+        elif tag == 'span':
+            self.in_terminal = False
+        elif tag == 'tr' and self.row is not None:
+            if [key for key, _ in self.row] == ['f', 'r', 'k', 'q', 'v', 'd']:
+                self.rows.append((self.company, common.clean(' '.join(self.terminal)),
+                                  [value for _, value in self.row]))
+            self.row = None
+
+    def handle_data(self, data):
+        if not self.skip and self.cell is not None:
+            self.cell[1].append(data)
+            if self.in_terminal:
+                self.terminal.append(data)
+
+
+def normalize_buyer_table(raw, expected, today):
+    parser = BuyerPriceTable()
+    parser.feed(raw)
+    if not parser.rows:
+        raise ValueError('Не найдена таблица цен покупателей.')
+    observations = {}
+    conflicts = set()
+    for company, terminal, fields in parser.rows:
+        _, region, grade, quality, quote, terms = fields
+        if not company or any(x in ('', '-', '—') for x in (terminal, region, quality)):
+            continue
+        if expected.casefold().replace('ё', 'е') not in grade.casefold().replace('ё', 'е'):
+            continue
+        # The site clips specs at 140 characters in some rows. Do not claim
+        # comparability if the published requirements may have been truncated.
+        if len(quality) >= 140 or quality.endswith(('…', '...')):
+            continue
+        if not terms.casefold().startswith('без ндс'):
+            continue
+        stamp_match = re.search(r'\b\d{2}\.\d{2}\.\d{4}\b', terms)
+        price_match = re.fullmatch(r'(\d[\d ]{0,14})\s*₽', quote)
+        if not stamp_match or not price_match:
+            continue
+        try:
+            stamp = datetime.strptime(stamp_match[0], '%d.%m.%Y').date()
+            price = int(price_match[1].replace(' ', ''))
+        except ValueError:
+            continue
+        if not (0 <= (today-stamp).days <= 3 and 1000 <= price <= 300000):
+            continue
+        conditions = f'{terminal} {quality}'.casefold()
+        # Distinguish explicit bases and transport; don't promote unknowns to CPT/auto.
+        bases = sorted(set(re.findall(r'\b(?:cpt|dap|fca|exw|fob|cif|cfr|dpu|ddp)\b',
+                                      conditions)))
+        road = bool(re.search(r'\bавто\w*', conditions))
+        rail = bool(re.search(r'железнодорож\w*|\bж[/.]?д\b|\bвагон\w*', conditions))
+        key = hashlib.sha256(json.dumps([AGENT_SERIES, company, terminal, region, grade, quality,
+                                          bases, road, rail, 'без НДС'],
+                                         ensure_ascii=False).encode()).hexdigest()
+        value = [price, stamp.isoformat()]
+        old = observations.get(key)
+        if old is not None and old[1] == value[1] and old[0] != value[0]:
+            conflicts.add(key)
+            continue
+        if old is None or value[1] > old[1]:
+            observations[key] = value
+    return {key: value for key, value in observations.items() if key not in conflicts}
+
+
+def buyer_snapshot(label, today):
+    if label not in AGENT_CROPS:
+        raise ValueError('У резервного источника нет проверенной страницы этой культуры.')
+    url = f'{AGENT_ORIGIN}/ceny/{AGENT_CROPS[label]}/'
+    request = Request(url, headers={'User-Agent': 'WorldgrainWeeklyMarket/1.0'})
+    with urlopen(request, timeout=12) as response:
+        destination = urlsplit(response.geturl())
+        if destination.scheme != 'https' or destination.hostname != 'zernoagent.ru':
+            raise ValueError('Источник перенаправил запрос за пределы ожидаемого сайта.')
+        body = response.read(2_000_001)
+    if len(body) > 2_000_000:
+        raise ValueError('Ответ резервной площадки слишком большой.')
+    return normalize_buyer_table(body.decode('utf-8'), label, today)
+
+
+def request_failure(error):
+    return f'HTTP {error.code}' if isinstance(error, HTTPError) else type(error).__name__
+
+
+def collect_one(label, aliases, today):
+    merged = {}
+    failed = False
+    for alias in aliases:
+        url = 'https://api.silkagro.ru/api/prices/calc/?' + urlencode(
+            {'culture': alias, 'sub_name': '', 'basis': 'CPT'})
+        try:
+            values = normalize(common.request_json(url), aliases, today)
+            for key, value in values.items():
+                old = merged.get(key)
+                if old and old[1] == value[1] and old[0] != value[0]:
+                    raise ValueError('Конфликт цен вариантов названия культуры.')
+                if old is None or value[1] > old[1]:
+                    merged[key] = value
+        except (OSError, ValueError, TypeError) as error:
+            failed = True
+            print(f'{label}: основной источник недоступен ({request_failure(error)}).')
+            # Other aliases use the same endpoint, so stop on an explicit
+            # host-level refusal or removed route.
+            if isinstance(error, HTTPError) and error.code in (401, 403, 404, 429, 451):
+                break
+    if merged and not failed:
+        return {'status': 'ok', 'rows': merged, 'series': SILK_SERIES}
+    try:
+        fallback = buyer_snapshot(label, today)
+        if fallback:
+            return {'status': 'ok', 'rows': fallback, 'series': AGENT_SERIES}
+        if not failed:
+            return {'status': 'ok', 'rows': {}, 'series': SILK_SERIES}
+        return {'status': 'ok', 'rows': {}, 'series': AGENT_SERIES}
+    except (OSError, ValueError, TypeError) as error:
+        print(f'{label}: резервный источник без данных ({request_failure(error)}).')
+        return {'status': 'error' if failed else 'ok', 'rows': {}, 'series': SILK_SERIES}
+
+
 def collect(today):
-    snapshot = {}
-    for label, aliases in CROPS.items():
-        merged = {}
-        failed = False
-        for alias in aliases:
-            url = 'https://api.silkagro.ru/api/prices/calc/?' + urlencode(
-                {'culture': alias, 'sub_name': '', 'basis': 'CPT'})
-            try:
-                values = normalize(common.request_json(url), aliases, today)
-                for key, value in values.items():
-                    old = merged.get(key)
-                    if old and old[1] == value[1] and old[0] != value[0]:
-                        raise ValueError('Конфликт цен вариантов названия культуры.')
-                    if old is None or value[1] > old[1]:
-                        merged[key] = value
-            except Exception as error:
-                failed = True
-                print(f'{label}: запрос не выполнен ({type(error).__name__}).')
-        # Failed requests are distinct from a successful empty result.
-        snapshot[label] = {'status': 'error' if failed else 'ok', 'rows': merged}
-        print(f'{label}: свежих наблюдений {len(merged)}, статус {snapshot[label]["status"]}.')
-    return snapshot
+    def fetch(entry):
+        label, aliases = entry
+        value = collect_one(label, aliases, today)
+        print(f'{label}: наблюдений {len(value["rows"])} · {value["series"]} · {value["status"]}.')
+        return label, value
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        return dict(executor.map(fetch, CROPS.items()))
 
 
 def compare(old, current):
@@ -100,6 +264,10 @@ def compare(old, current):
         if before.get('status') != 'ok' or after.get('status') != 'ok':
             result[label] = {'status': 'Ошибка получения данных'}
             continue
+        source = before.get('series', SILK_SERIES)
+        if source != after.get('series', SILK_SERIES):
+            result[label] = {'status': 'Нужна история на том же базисе'}
+            continue
         left, right = before.get('rows', {}), after.get('rows', {})
         keys = set(left) & set(right)
         if not keys:
@@ -108,7 +276,7 @@ def compare(old, current):
         changes = [round(right[key][0] - left[key][0], 2) for key in keys]
         result[label] = {'status': 'ok', 'up': sum(x > 0 for x in changes),
                          'down': sum(x < 0 for x in changes), 'same': sum(x == 0 for x in changes),
-                         'total': len(changes)}
+                         'total': len(changes), 'series': source}
     return result
 
 
@@ -120,7 +288,7 @@ def render(stats, start, end, provisional=False):
     draw.text((48, 46), 'ПЕРВЫЙ ЗЕРНОВОЙ', font=common.font(38, True), fill=gold)
     draw.text((48, 120), 'КТО МЕНЯЕТ ЗАКУПКУ', font=common.font(43, True), fill=white)
     draw.text((50, 190), f'{start} — {end}', font=common.font(27), fill=muted)
-    draw.text((50, 235), 'Наблюдаемые цены площадки · CPT · авто', font=common.font(24), fill=muted)
+    draw.text((50, 235), 'Наблюдаемые закупочные цены · сопоставимые позиции', font=common.font(24), fill=muted)
     parts = ['🌾 <b>Кто меняет закупку</b>', f'{start} — {end}', '']
     for index, (label, value) in enumerate(stats.items()):
         top = 300 + index * 160
@@ -132,17 +300,19 @@ def render(stats, start, end, provisional=False):
             draw.text((295, top+65), f'↓ {down}', font=common.font(32, True), fill='#F0A78E')
             draw.text((518, top+65), f'= {same}', font=common.font(32, True), fill=muted)
             draw.text((750, top+76), f'Всего {value["total"]}', font=common.font(22), fill=muted)
-            parts.append(f'{label}: ↑ {up} · ↓ {down} · без изменений {same}.')
+            scope = 'CPT, авто' if value['series'] == SILK_SERIES else 'Пункт приёмки, без НДС'
+            draw.text((470, top+20), scope, font=common.font(21), fill=muted)
+            parts.append(f'{label} ({scope}): ↑ {up} · ↓ {down} · без изменений {same}.')
         else:
             common.label(draw, (74, top+72), value['status'], 920, 25, muted)
             parts.append(f'{label}: {value["status"].lower()}.')
     draw.text((50, 1280), '↑ рост · ↓ снижение · = без изменений', font=common.font(24), fill=muted)
-    draw.text((50, 1325), 'Позиции с одинаковыми полями качества. НДС уточняется.', font=common.font(21), fill=muted)
+    draw.text((50, 1325), 'Сравниваем одинаковые позиции внутри одной площадки.', font=common.font(21), fill=muted)
     draw.text((50, 1380), '@worldgrain', font=common.font(29, True), fill=gold)
     if provisional:
         draw.text((690, 1388), 'НАКАПЛИВАЕМ ИСТОРИЮ', font=common.font(19), fill=muted)
     parts += ['', 'Одна позиция — покупатель, пункт приёмки и качество. По пшенице учитывается белок.',
-              'Статистика выборки площадки. НДС уточняется.', '',
+              'Базисы и площадки не смешиваем. Для CPT НДС уточняется.', '',
               '🌾 <a href="https://t.me/worldgrain">Первый Зерновой</a> — следите за рынком']
     caption = '\n'.join(parts)
     if len(html.unescape(re.sub('<[^>]+>', '', caption)).encode('utf-16-le')) // 2 > 1024:
@@ -161,7 +331,14 @@ def main():
     cron = os.environ.get('SCHEDULE', '')
     if event not in ('schedule', 'workflow_dispatch'):
         raise ValueError('Запускай через GitHub Actions.')
-    preview = event == 'workflow_dispatch'
+    mode = os.environ.get('WEEKLY_MODE', 'preview') if event == 'workflow_dispatch' else ''
+    if event == 'workflow_dispatch' and mode not in ('preview', 'collect', 'publish'):
+        raise ValueError('Неизвестный режим ручного запуска.')
+    if event == 'workflow_dispatch' and mode != 'preview':
+        if os.environ.get('GITHUB_REF_NAME') != 'main':
+            raise ValueError('Запись и публикация разрешены только из main.')
+        cron = COLLECT_CRON if mode == 'collect' else WEEKLY_CRON
+    preview = event == 'workflow_dispatch' and mode == 'preview'
     if not preview and cron not in (COLLECT_CRON, WEEKLY_CRON):
         raise ValueError('Неизвестное расписание.')
     if not preview and os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
