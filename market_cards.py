@@ -316,18 +316,16 @@ def send(path, caption, token):
 def main():
     now = datetime.now(ZONE)
     event = os.environ.get('GITHUB_EVENT_NAME')
-    recovery = (event == 'push' and os.environ.get('AUTHORIZED_RECOVERY') == '2026-12-09'
-                and now.date().isoformat() == '2026-12-09')
-    if event not in ('schedule', 'workflow_dispatch') and not recovery:
+    if event not in ('schedule', 'workflow_dispatch'):
         raise ValueError('Запускай через GitHub Actions.')
-    manual_live = recovery or (event == 'workflow_dispatch' and os.environ.get('PUBLISH') == 'true')
+    manual_live = event == 'workflow_dispatch' and os.environ.get('PUBLISH') == 'true'
     preview = event == 'workflow_dispatch' and not manual_live
     if manual_live and os.environ.get('GITHUB_REF') != 'refs/heads/main':
         raise ValueError('Ручная публикация разрешена только из основной ветки.')
     if not preview and os.environ.get('GITHUB_RUN_ATTEMPT') != '1':
         print('Повтор запуска пропущен.')
         return
-    crop = 'wheat' if recovery else (os.environ.get('PUBLISH_CROP') if manual_live else SLOTS.get(os.environ.get('SCHEDULE', '')))
+    crop = os.environ.get('PUBLISH_CROP') if manual_live else SLOTS.get(os.environ.get('SCHEDULE', ''))
     if not preview and crop not in CROPS:
         raise ValueError('Неизвестное расписание.')
     url = f'{os.environ["GITHUB_API_URL"]}/repos/{os.environ["GITHUB_REPOSITORY"]}/contents/.worldgrain-market-cards.json'

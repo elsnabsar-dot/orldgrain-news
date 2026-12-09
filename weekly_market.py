@@ -329,13 +329,9 @@ def main():
     today = now.date()
     event = os.environ.get('GITHUB_EVENT_NAME')
     cron = os.environ.get('SCHEDULE', '')
-    recovery = (event == 'push' and os.environ.get('AUTHORIZED_RECOVERY') == '2026-12-09'
-                and today.isoformat() == '2026-12-09' and os.environ.get('GITHUB_REF_NAME') == 'main')
-    if event not in ('schedule', 'workflow_dispatch') and not recovery:
+    if event not in ('schedule', 'workflow_dispatch'):
         raise ValueError('Запускай через GitHub Actions.')
     mode = os.environ.get('WEEKLY_MODE', 'preview') if event == 'workflow_dispatch' else ''
-    if recovery:
-        cron = COLLECT_CRON
     if event == 'workflow_dispatch' and mode not in ('preview', 'collect', 'publish'):
         raise ValueError('Неизвестный режим ручного запуска.')
     if event == 'workflow_dispatch' and mode != 'preview':
