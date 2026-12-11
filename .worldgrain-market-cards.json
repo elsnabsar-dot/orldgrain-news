@@ -1,6 +1,5 @@
 {
   "previous": {
-    "43802b54bfc62209010b228eb0189f5ca9f8f1bf4959145c6e0b26bf88e68e48": 8000.0,
     "c30713fb29bf89e2d23f993a08dc775daeaab090e89db3fd3777c80665083b6d": 21000.0,
     "66931eedf3ef0364b60dd2dfb27750c5cb92ab764c5440bc45adf9ab20a9d865": 22500.0,
     "5505d8975b4f2af9444c33a07d5ebeded99ffc63a9eb0a3bd80d0bf88701bd38": 20909.0,
@@ -43,7 +42,29 @@
     "d838ed3e618571ccf829de4bf0ea59fbf89e50cd2d6882c1030e3df3d65ef351": 4600.0,
     "792e049a5a4b8ca767babfca1508b9ad067095253cb788dd3f5746d4de4f6182": 8181.0,
     "acd09dd8f5e23709c13e0a605be72a23ea4a074030a3b6d1e5d60e77078a4e05": 9545.0,
-    "6f5648885a04ec59d5d658efca12eeafcab822bb60fc70b6bd6cd5f51d97415b": 10909.0
+    "6f5648885a04ec59d5d658efca12eeafcab822bb60fc70b6bd6cd5f51d97415b": 10909.0,
+    "33060fa9b491d8f0b18809d456411c5f72da363a97b6708f76583a67a4fe2d42": 12181.0,
+    "2ee56cdd8ac9eecb479792f6a3ca24a722eb9e38174953bb30817075cfca7d2e": 12090.0,
+    "25f685a8daf8d885797746aa4bbdc7868b1b9a7bdfe37faa6667a642b1a110b8": 9500.0,
+    "eb980d4f0cd44b48f54b69d521e5641e6788787e5484a42fc82015d13b40683d": 10400.0,
+    "5632ecc185051561a369d3bd9c963a1c2311a8ab6c9da3658ea885f5805b94fc": 8700.0,
+    "df44702d6925ca9af547fec6c1da240d499a327cb04d46b6e67c1b6380540fa9": 10909.0,
+    "0a64cd52944232271bd699fb8c61ea5ff45cffe29c8f3b525e57ec00bd11682b": 8909.0,
+    "675355daeb4d659b5932bf593a7286d394be3de22e693216c24b8d867ce316e6": 8909.0,
+    "59884433af45b8e05cd98800b18d03e1dbb02d6fa3a60005aa263351baf5e315": 11300.0,
+    "bba7eed85593789ee4f33eeb1dc41dc2042a36c4aa87aedbf0ee5fa4553fc202": 10500.0,
+    "53c0c92d06650e81e31af5c580e2b2f37d173b33aa5189681c08eb1792d9358d": 8000.0,
+    "994c69ff9213724bf14d565d012c33a76b38777c3ec15ccaf2692b5bc5c3be10": 9000.0,
+    "92f6e708ac0b849db3b299bc3ed934edb8cc4721c930217ead5a22224cfb54d8": 8455.0,
+    "d2c9f9ba16b020913aeae4ab38ecddadae66ef7105a02888e542e0b2b5c4d2ba": 8455.0,
+    "b4ccb243c8ced188b58066984d64b7fe0411f9fff622fe4cda0941b34f10a1c0": 10500.0,
+    "77e93bb463d0568cff686a4580d1e96fae53002d19886daaa4b8ff9ed6a1d4d3": 9000.0,
+    "113da1857e175fab49f8b66b288706b9fd552db342850b96ba1a1f51ddd3351e": 8500.0,
+    "0ebdd368a05a3c58e6815447ef587afac0496cf21060edbcd452a3a64ae0328f": 8000.0,
+    "e523412fea35b57a4faa5b4e8bbbeb01f6f0645943df6149a714291f7c02a6d4": 10000.0,
+    "d5aa950c02cf79480c142b45dfb22131e5a2518a1ad726a80d8e976416646202": 9545.0,
+    "c2f24e23a84b89ff0299b8ed563af0c807351feee035d035596c63d695055adf": 5500.0,
+    "c32ea77e7acb5d1b546ce474240f02c5dde99d9d0d0c341ef77bc59933d32474": 8700.0
   },
   "sent": {
     "2026-11-05:barley": 17,
@@ -142,50 +163,10 @@
     "2026-12-10:sunflower": 137,
     "2026-12-10:wheat": 136,
     "2026-12-11:barley": 140,
-    "2026-12-11:sunflower": 139
+    "2026-12-11:sunflower": 139,
+    "2026-12-12:wheat": 141
   },
-  "pending": {
-    "slot": "2026-12-12:wheat",
-    "run_id": "48897195132",
-    "selected": [
-      {
-        "key": "33060fa9b491d8f0b18809d456411c5f72da363a97b6708f76583a67a4fe2d42",
-        "company": "АО \"МЕЛЬНИЦА\"",
-        "terminal": "АО \"Мельница\"",
-        "region": "Омская область",
-        "position": "Пшеница 12.5",
-        "specs": "Пшеница 3 кл. (чп не менее 200 с), клейковина 25+ %",
-        "price": 12181.0,
-        "date": "2026-12-11",
-        "vat": "без НДС",
-        "basis": "На пункте приёмки · базис и транспорт уточняйте"
-      },
-      {
-        "key": "25f685a8daf8d885797746aa4bbdc7868b1b9a7bdfe37faa6667a642b1a110b8",
-        "company": "КФХ ДЕРЕВЯНКО В.И.",
-        "terminal": "Зерновой терминал КСК",
-        "region": "Краснодарский край",
-        "position": "Пшеница 12.5",
-        "specs": "Пшеница 4 класс, протеин от 12,5% и выше, натура 740г/л, сорн. примесь 2%, фузариоз 1%",
-        "price": 9500.0,
-        "date": "2026-12-11",
-        "vat": "без НДС",
-        "basis": "На пункте приёмки · базис и транспорт уточняйте"
-      },
-      {
-        "key": "5632ecc185051561a369d3bd9c963a1c2311a8ab6c9da3658ea885f5805b94fc",
-        "company": "ООО \" ЮГ ЛОГИСТИКА\"",
-        "terminal": "с. Грачёвка",
-        "region": "Ставропольский край",
-        "position": "Пшеница 12.5",
-        "specs": "Урожай 2025/2026, пшеница продовольственная, 4 класс, протеин 12,5, натура не менее 750, сор. прим. до 2, зерновая прим. до 3",
-        "price": 8700.0,
-        "date": "2026-12-11",
-        "vat": "без НДС",
-        "basis": "На пункте приёмки · базис и транспорт уточняйте"
-      }
-    ]
-  },
+  "pending": null,
   "keys_by_crop": {
     "sunflower": [
       "c30713fb29bf89e2d23f993a08dc775daeaab090e89db3fd3777c80665083b6d",
@@ -235,7 +216,28 @@
       "6f5648885a04ec59d5d658efca12eeafcab822bb60fc70b6bd6cd5f51d97415b"
     ],
     "wheat": [
-      "43802b54bfc62209010b228eb0189f5ca9f8f1bf4959145c6e0b26bf88e68e48"
+      "33060fa9b491d8f0b18809d456411c5f72da363a97b6708f76583a67a4fe2d42",
+      "2ee56cdd8ac9eecb479792f6a3ca24a722eb9e38174953bb30817075cfca7d2e",
+      "25f685a8daf8d885797746aa4bbdc7868b1b9a7bdfe37faa6667a642b1a110b8",
+      "eb980d4f0cd44b48f54b69d521e5641e6788787e5484a42fc82015d13b40683d",
+      "5632ecc185051561a369d3bd9c963a1c2311a8ab6c9da3658ea885f5805b94fc",
+      "df44702d6925ca9af547fec6c1da240d499a327cb04d46b6e67c1b6380540fa9",
+      "0a64cd52944232271bd699fb8c61ea5ff45cffe29c8f3b525e57ec00bd11682b",
+      "675355daeb4d659b5932bf593a7286d394be3de22e693216c24b8d867ce316e6",
+      "59884433af45b8e05cd98800b18d03e1dbb02d6fa3a60005aa263351baf5e315",
+      "bba7eed85593789ee4f33eeb1dc41dc2042a36c4aa87aedbf0ee5fa4553fc202",
+      "53c0c92d06650e81e31af5c580e2b2f37d173b33aa5189681c08eb1792d9358d",
+      "994c69ff9213724bf14d565d012c33a76b38777c3ec15ccaf2692b5bc5c3be10",
+      "92f6e708ac0b849db3b299bc3ed934edb8cc4721c930217ead5a22224cfb54d8",
+      "d2c9f9ba16b020913aeae4ab38ecddadae66ef7105a02888e542e0b2b5c4d2ba",
+      "b4ccb243c8ced188b58066984d64b7fe0411f9fff622fe4cda0941b34f10a1c0",
+      "77e93bb463d0568cff686a4580d1e96fae53002d19886daaa4b8ff9ed6a1d4d3",
+      "113da1857e175fab49f8b66b288706b9fd552db342850b96ba1a1f51ddd3351e",
+      "0ebdd368a05a3c58e6815447ef587afac0496cf21060edbcd452a3a64ae0328f",
+      "e523412fea35b57a4faa5b4e8bbbeb01f6f0645943df6149a714291f7c02a6d4",
+      "d5aa950c02cf79480c142b45dfb22131e5a2518a1ad726a80d8e976416646202",
+      "c2f24e23a84b89ff0299b8ed563af0c807351feee035d035596c63d695055adf",
+      "c32ea77e7acb5d1b546ce474240f02c5dde99d9d0d0c341ef77bc59933d32474"
     ]
   }
 }
