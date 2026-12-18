@@ -5,8 +5,6 @@ name: Pulse news
  
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '36 15 * * *'
  
 permissions:
   contents: write

@@ -2,8 +2,6 @@ name: Pulse prices
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '27 13 * * *'
 
 permissions:
   contents: read

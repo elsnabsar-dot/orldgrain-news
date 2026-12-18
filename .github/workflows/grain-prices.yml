@@ -2,9 +2,6 @@ name: Grain prices
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '42 7 * * *'
-    - cron: '42 12 * * *'
 
 permissions:
   contents: write

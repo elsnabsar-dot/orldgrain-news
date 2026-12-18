@@ -12,10 +12,6 @@ on:
         type: choice
         options: [wheat, sunflower, barley]
         default: wheat
-  schedule:
-    - cron: '17 6 * * *'
-    - cron: '17 10 * * *'
-    - cron: '17 14 * * *'
 
 permissions:
   contents: write

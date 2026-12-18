@@ -2,8 +2,6 @@ name: Oilseed prices
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '12 11 * * *'
 
 permissions:
   contents: write

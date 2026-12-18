@@ -12,9 +12,6 @@ on:
           - preview
           - collect
           - publish
-  schedule:
-    - cron: '47 14 * * *'
-    - cron: '17 15 * * 5'
 
 permissions:
   contents: write
